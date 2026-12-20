@@ -186,3 +186,14 @@ test('schema 2 compositions verify the selected plugins by manifest and version'
   const linked = await v2('1.0.0', false, dir => fs.symlinkSync('index.js', path.join(dir, 'linked.js')));
   assert.throws(() => verifyPluginArchive(linked.archive, asar, linked.composition), /symbolic link/);
 });
+
+test('ASAR includes only the requested extensions in a brace pattern', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-pattern-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const archive = path.join(root, 'payload.asar');
+  for (const file of ['main.js', 'manifest.json', 'ignored.txt']) {
+    fs.writeFileSync(path.join(root, file), file);
+  }
+  await asar.createPackageWithOptions(root, archive, { pattern: '/*.{js,json}' });
+  assert.deepEqual(asar.listPackage(archive).map(file => path.basename(file)).sort(), ['main.js', 'manifest.json']);
+});
