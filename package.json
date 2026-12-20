@@ -77,14 +77,22 @@
   "license": "MIT",
   "private": true,
   "overrides": {
+    "@electron/rebuild@4.2.0": {
+      "node-gyp": "13.2.0"
+    },
+    "@electron/universal@2.0.3": {
+      "minimatch@9": "11.0.16"
+    },
     "@xmldom/xmldom": "0.8.15",
+    "app-builder-lib@26.15.7": {
+      "minimatch@10": "11.0.16",
+      "tar@7": "8.1.9"
+    },
     "fast-uri": "3.1.9",
     "form-data": "4.0.6",
     "ip-address": "10.3.1",
     "js-yaml": "4.3.2",
-    "minimatch@9 || 10": "11.0.16",
     "semver@7": "7.8.6",
-    "tar": "8.1.9",
     "tmp": "0.2.7"
   },
   "devDependencies": {

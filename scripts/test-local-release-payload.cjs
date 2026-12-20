@@ -197,3 +197,40 @@ test('ASAR includes only the requested extensions in a brace pattern', async t =
   await asar.createPackageWithOptions(root, archive, { pattern: '/*.{js,json}' });
   assert.deepEqual(asar.listPackage(archive).map(file => path.basename(file)).sort(), ['main.js', 'manifest.json']);
 });
+
+test('Electron Rebuild can stream and extract Node headers with the locked tar dependency', async t => {
+  const { createServer } = require('node:http');
+  const { execFile } = require('node:child_process');
+  const { promisify } = require('node:util');
+  const rebuildRequire = createRequire(builderRequire.resolve('@electron/rebuild'));
+  const gyp = rebuildRequire.resolve('node-gyp/bin/node-gyp.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-headers-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const version = '22.22.2';
+  const prefix = `node-v${version}`;
+  const archive = `${prefix}-headers.tar.gz`;
+  fs.writeFileSync(path.join(root, 'node.h'), 'fixture');
+  await builderRequire('tar').create({
+    cwd: root, prefix: `${prefix}/include/node`, file: path.join(root, archive), gzip: true,
+  }, ['node.h']);
+
+  // A local --tarball bypasses the streaming API that broke with tar 8.
+  const files = new Map([
+    [archive, fs.readFileSync(path.join(root, archive))],
+    [`win-${process.arch}/node.lib`, Buffer.from('fixture')],
+  ]);
+  const sums = Array.from(files, ([name, bytes]) =>
+    `${crypto.createHash('sha256').update(bytes).digest('hex')}  ${name}`).join('\n');
+  files.set('SHASUMS256.txt', Buffer.from(sums));
+  const server = createServer((req, res) => {
+    const bytes = files.get(req.url.replace(`/v${version}/`, ''));
+    res.writeHead(bytes ? 200 : 404).end(bytes);
+  });
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  await promisify(execFile)(process.execPath, [
+    gyp, 'install', `--target=${version}`, `--devdir=${root}`,
+    `--dist-url=http://127.0.0.1:${server.address().port}`, '--noproxy=127.0.0.1',
+  ], { timeout: 30000 });
+  assert.equal(fs.readFileSync(path.join(root, version, 'include/node/node.h'), 'utf8'), 'fixture');
+});
