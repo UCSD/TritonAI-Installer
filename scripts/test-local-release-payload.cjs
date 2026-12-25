@@ -35,6 +35,17 @@ test('current Harness ASAR packages verify against the external manifest without
   assert.deepEqual(verifyPluginArchive(archive, asar, composition), { files: 1, pluginIds: ['github'] });
 });
 
+test('frozen compositions from either Plugins owner verify; other owners do not', async t => {
+  for (const repository of ['https://github.com/dbalders/TritonAI-Plugins.git', 'https://github.com/UCSD/TritonAI-Plugins.git']) {
+    const { archive, composition } = await fixture(t, (_plugins, _source, value) => { value.source.repository = repository; });
+    assert.deepEqual(verifyPluginArchive(archive, asar, composition).pluginIds, ['github']);
+  }
+  for (const repository of ['https://github.com/someone/TritonAI-Plugins.git', 'https://github.com/ucsd/TritonAI-Plugins.git']) {
+    const { archive, composition } = await fixture(t, (_plugins, _source, value) => { value.source.repository = repository; });
+    assert.throws(() => verifyPluginArchive(archive, asar, composition));
+  }
+});
+
 test('optional embedded manifest is accepted only when it matches the frozen composition', async t => {
   const matching = await fixture(t, (plugins, _source, composition) => fs.writeFileSync(path.join(plugins, 'manifest.json'), JSON.stringify(composition)));
   assert.equal(verifyPluginArchive(matching.archive, asar, matching.composition).files, 1);
@@ -147,4 +158,79 @@ test('Harness archive tool supports NSIS and 7z decoding', async () => {
   const formats = require('node:child_process').execFileSync(tool, ['i'], { encoding: 'utf8' });
   assert.match(formats, /\bNsis\b/);
   assert.match(formats, /\b7z\b/);
+});
+
+test('schema 2 compositions verify the selected plugins by manifest and version', async t => {
+  const v2 = (version = '1.0.0', extra = false, modify = () => {}) => fixture(t, (plugins, _source, composition) => {
+    composition.version = 2;
+    delete composition.packages[0].digest; delete composition.packages[0].files;
+    const dir = path.join(plugins, 'packages/github');
+    fs.mkdirSync(path.join(dir, '.tritonai-plugin'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.tritonai-plugin/plugin.json'), JSON.stringify({ id: 'github', version }));
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: '@tritonai/plugin-github', version: '1.0.0' }));
+    if (extra) fs.mkdirSync(path.join(plugins, 'packages/tableau'));
+    modify(dir);
+  });
+  const valid = await v2();
+  assert.deepEqual(verifyPluginArchive(valid.archive, asar, valid.composition), { files: 3, pluginIds: ['github'] });
+  const drifted = await v2('1.0.1');
+  assert.throws(() => verifyPluginArchive(drifted.archive, asar, drifted.composition), /manifest differs/);
+  const unselected = await v2('1.0.0', true);
+  assert.throws(() => verifyPluginArchive(unselected.archive, asar, unselected.composition), /Unexpected packaged plugin entry/);
+  const sdk = await v2('1.0.0', false, dir => { fs.writeFileSync(path.join(dir, 'artifact.json'), '{}'); fs.writeFileSync(path.join(dir, 'plugin.mjs'), ''); });
+  assert.equal(verifyPluginArchive(sdk.archive, asar, sdk.composition).pluginIds[0], 'github');
+  const sdkWithoutEntry = await v2('1.0.0', false, dir => fs.writeFileSync(path.join(dir, 'artifact.json'), '{}'));
+  assert.throws(() => verifyPluginArchive(sdkWithoutEntry.archive, asar, sdkWithoutEntry.composition), /Missing packaged plugin file: .*plugin\.mjs/);
+  const missingSkill = await v2('1.0.0', false, dir => fs.writeFileSync(path.join(dir, '.tritonai-plugin/plugin.json'), JSON.stringify({ id: 'github', version: '1.0.0', skills: [{ name: 'triage' }] })));
+  assert.throws(() => verifyPluginArchive(missingSkill.archive, asar, missingSkill.composition), /Missing packaged plugin file: .*skills\/triage\/SKILL\.md/);
+  const linked = await v2('1.0.0', false, dir => fs.symlinkSync('index.js', path.join(dir, 'linked.js')));
+  assert.throws(() => verifyPluginArchive(linked.archive, asar, linked.composition), /symbolic link/);
+});
+
+test('ASAR includes only the requested extensions in a brace pattern', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-pattern-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const archive = path.join(root, 'payload.asar');
+  for (const file of ['main.js', 'manifest.json', 'ignored.txt']) {
+    fs.writeFileSync(path.join(root, file), file);
+  }
+  await asar.createPackageWithOptions(root, archive, { pattern: '/*.{js,json}' });
+  assert.deepEqual(asar.listPackage(archive).map(file => path.basename(file)).sort(), ['main.js', 'manifest.json']);
+});
+
+test('Electron Rebuild can stream and extract Node headers with the locked tar dependency', async t => {
+  const { createServer } = require('node:http');
+  const { execFile } = require('node:child_process');
+  const { promisify } = require('node:util');
+  const rebuildRequire = createRequire(builderRequire.resolve('@electron/rebuild'));
+  const gyp = rebuildRequire.resolve('node-gyp/bin/node-gyp.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-headers-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const version = '22.22.2';
+  const prefix = `node-v${version}`;
+  const archive = `${prefix}-headers.tar.gz`;
+  fs.writeFileSync(path.join(root, 'node.h'), 'fixture');
+  await builderRequire('tar').create({
+    cwd: root, prefix: `${prefix}/include/node`, file: path.join(root, archive), gzip: true,
+  }, ['node.h']);
+
+  // A local --tarball bypasses the streaming API that broke with tar 8.
+  const files = new Map([
+    [archive, fs.readFileSync(path.join(root, archive))],
+    [`win-${process.arch}/node.lib`, Buffer.from('fixture')],
+  ]);
+  const sums = Array.from(files, ([name, bytes]) =>
+    `${crypto.createHash('sha256').update(bytes).digest('hex')}  ${name}`).join('\n');
+  files.set('SHASUMS256.txt', Buffer.from(sums));
+  const server = createServer((req, res) => {
+    const bytes = files.get(req.url.replace(`/v${version}/`, ''));
+    res.writeHead(bytes ? 200 : 404).end(bytes);
+  });
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  await promisify(execFile)(process.execPath, [
+    gyp, 'install', `--target=${version}`, `--devdir=${root}`,
+    `--dist-url=http://127.0.0.1:${server.address().port}`, '--noproxy=127.0.0.1',
+  ], { timeout: 30000 });
+  assert.equal(fs.readFileSync(path.join(root, version, 'include/node/node.h'), 'utf8'), 'fixture');
 });

@@ -37,6 +37,16 @@ function assertCanonicalProvenance() {
     assert.strictEqual(assertCanonicalPluginRepository(repository), "dbalders/TritonAI-Plugins");
   }
   for (const repository of [
+    "https://github.com/UCSD/TritonAI-Plugins.git",
+    "https://github.com/ucsd/TritonAI-Plugins",
+    "git@github.com:UCSD/TritonAI-Plugins.git"
+  ]) {
+    assert.strictEqual(assertCanonicalPluginRepository(repository), "UCSD/TritonAI-Plugins");
+  }
+  for (const repository of [
+    "https://github.com/UCSD-evil/TritonAI-Plugins.git",
+    "https://github.com/UCSD/TritonAI-Plugins-fork.git",
+    "https://github.com/someone/TritonAI-Plugins.git",
     "https://github.com/dbalders/TritonAI-Plugin.git",
     "https://github.com.evil.example/dbalders/TritonAI-Plugins.git",
     "https://gitlab.com/dbalders/TritonAI-Plugins.git",
@@ -84,6 +94,10 @@ function assertCompositionContract() {
     const drifted = structuredClone(expected);
     drifted.packages[0].version = "1.0.1";
     assert.throws(() => assertMatchingPluginComposition(expected, drifted), /does not match the exact prepared/);
+    const { digest: _digest, files: _files, ...v2Package } = expected.packages[0];
+    const v2 = { ...structuredClone(expected), version: 2, packages: [v2Package] };
+    assert.deepStrictEqual(validateManagedPluginBundleManifest(v2), v2);
+    assert.throws(() => validateManagedPluginBundleManifest({ ...v2, packages: [expected.packages[0]] }), /unsupported fields/);
   });
 }
 

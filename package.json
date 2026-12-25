@@ -1,6 +1,6 @@
 {
   "name": "tritonai-installer",
-  "version": "0.3.7",
+  "version": "0.4.4",
   "description": "Cross-platform installer for TritonAI-managed UCSD coding tools.",
   "main": "dist/src/main.js",
   "scripts": {
@@ -64,7 +64,7 @@
     "test:reliability": "npm run build && node dist/scripts/test-installer-reliability.js",
     "release:prepare": "node scripts/prepare-release-run.cjs",
     "release:run": "node scripts/release-runner.cjs",
-    "test:release-runner": "node --test scripts/test-windows-signing-inputs.cjs scripts/test-release-runner.cjs scripts/test-local-release*.cjs scripts/test-installer-release.cjs",
+    "test:release-runner": "node --test scripts/test-release-repository-owner.cjs scripts/test-windows-signing-inputs.cjs scripts/test-release-runner.cjs scripts/test-local-release*.cjs scripts/test-installer-release.cjs",
     "release:local": "node scripts/local-release.cjs"
   },
   "keywords": [
@@ -77,18 +77,27 @@
   "license": "MIT",
   "private": true,
   "overrides": {
+    "@electron/rebuild@4.2.0": {
+      "node-gyp": "13.2.0"
+    },
+    "@electron/universal@2.0.3": {
+      "minimatch@9": "11.0.16"
+    },
     "@xmldom/xmldom": "0.8.15",
-    "brace-expansion": "5.0.9",
-    "fast-uri": "3.1.6",
+    "app-builder-lib@26.15.7": {
+      "minimatch@10": "11.0.16",
+      "tar@7": "8.1.9"
+    },
+    "fast-uri": "3.1.9",
     "form-data": "4.0.6",
     "ip-address": "10.3.1",
     "js-yaml": "4.3.2",
-    "tar": "7.5.22",
+    "semver@7": "7.8.6",
     "tmp": "0.2.7"
   },
   "devDependencies": {
     "@types/node": "22.20.1",
-    "electron": "42.8.0",
+    "electron": "42.11.18",
     "electron-builder": "26.15.7",
     "es-module-lexer": "2.1.0",
     "typescript": "7.0.2"
